@@ -1,6 +1,7 @@
 # 任意機能の依存（必須ではない。未導入でも本体は動作する）。
 # 導入: pip install -r requirements-optional.txt
-# lock 化はせず範囲指定のみ。必要な節だけ抜き出して入れてもよい。
+# 再現可能な導入は requirements-optional.lock.txt（pip-audit の検査対象）。
+# このファイルは範囲指定。更新時は lock の先頭コメントのコマンドで再生成する。
 
 # Qdrant ベクトルストア (QDRANT_URL 指定時 / searchengine/vector_store.py)
 qdrant-client>=1.9,<2

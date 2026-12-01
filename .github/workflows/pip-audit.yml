@@ -28,3 +28,5 @@ jobs:
         run: |
           pip install pip-audit==2.10.1
           pip-audit -r requirements.lock.txt --strict --no-deps --disable-pip
+      - name: Audit requirements-optional.lock.txt
+        run: pip-audit -r requirements-optional.lock.txt --strict --no-deps --disable-pip
