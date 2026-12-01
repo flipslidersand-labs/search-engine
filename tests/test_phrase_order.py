@@ -66,11 +66,32 @@ def test_legacy_db_is_rebuilt_on_open(tmp_path):
     assert _version(db) == 1
 
 
-def test_legacy_db_not_rebuilt_with_prefix(tmp_path, caplog):
+def _make_prefixed_legacy_db(path):
+    """prefix 付きで索引した旧 DB（content に位置づけ説明が前置されている）。"""
+    _make_legacy_db(path)
+    conn = sqlite3.connect(str(path))
+    conn.execute("UPDATE chunks_fts SET content = ? || ' ' || content", ("文脈 説明",))
+    conn.commit()
+    conn.close()
+
+
+@pytest.mark.parametrize("kwargs", [{}, {"use_contextual_prefix": True}])
+def test_prefixed_legacy_db_not_rebuilt_regardless_of_caller(tmp_path, caplog, kwargs):
     db = tmp_path / "old.db"
-    _make_legacy_db(db)
-    with Index(str(db), use_contextual_prefix=True) as idx:
-        assert _paths(idx, '"機械学習"') == set()
+    _make_prefixed_legacy_db(db)
+    with Index(str(db), **kwargs) as idx:
+        row = idx.conn.execute("SELECT content FROM chunks_fts").fetchone()
+    assert row[0].startswith("文脈 説明")
+    assert _version(db) == 0
+    assert "再索引" in caplog.text
+
+
+def test_stats_cli_does_not_rebuild_prefixed_legacy_db(tmp_path, caplog):
+    from searchengine import cli
+
+    db = tmp_path / "old.db"
+    _make_prefixed_legacy_db(db)
+    assert cli.main(["--db", str(db), "stats"]) == 0
     assert _version(db) == 0
     assert "再索引" in caplog.text
 
