@@ -101,6 +101,47 @@ def test_add_document_encode_failure_rolls_back_and_keeps_old_index():
     idx.close()
 
 
+def test_write_lock_not_held_during_encode_and_add_context(tmp_path):
+    # 埋め込み・add_context (Ollama) 呼び出し中は書き込みロックを持たない (#168)。
+    # 別接続から BEGIN IMMEDIATE が通れば、ロックは保持されていない。
+    db = str(tmp_path / "i.db")
+    probes: list[str] = []
+
+    def probe() -> None:
+        other = sqlite3.connect(db, timeout=0)
+        try:
+            other.execute("BEGIN IMMEDIATE")
+            other.rollback()
+            probes.append("ok")
+        except sqlite3.OperationalError as e:
+            probes.append(str(e))
+        finally:
+            other.close()
+
+    class _Probing:
+        def __init__(self) -> None:
+            self._inner = Embedder()
+
+        def encode(self, texts, mode="passage"):
+            probe()
+            return self._inner.encode(texts, mode)
+
+        def __getattr__(self, name):
+            return getattr(self._inner, name)
+
+    def fake_add_context(text, chunks):
+        probe()
+        return chunks
+
+    with patch("searchengine.index.add_context", fake_add_context):
+        idx = Index(db, embedder=_Probing(), use_contextual_prefix=True)
+        idx.add_document("/x/a.md", "旧バージョンの本文は機械学習について述べる。")
+        probes.clear()
+        idx.add_document("/x/a.md", "新バージョンの本文は全く別の話題である。")
+        idx.close()
+    assert probes == ["ok", "ok"], probes
+
+
 def _doc(path: str) -> str:
     from searchengine.index import _doc_id
 
