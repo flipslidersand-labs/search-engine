@@ -57,9 +57,13 @@ def parse(user_query: str) -> ParsedQuery:
     return ParsedQuery(fts=to_fts_query(fts_input), raw=raw, filters=filters)
 
 
-def _word_tokens(text: str) -> list[str]:
-    """unicode61 で語にならない（英数字・かな漢字を含まない）トークンを捨てる (#169)。"""
-    return [t for t in tokenizer.tokenize(text) if any(c.isalnum() for c in t)]
+def _word_tokens(text: str, ordered: bool = False) -> list[str]:
+    """unicode61 で語にならない（英数字・かな漢字を含まない）トークンを捨てる (#169)。
+
+    ordered=True は重複排除なし（フレーズ用。索引側の content と同じ並びにする）。
+    """
+    toks = tokenizer.tokenize_ordered(text) if ordered else tokenizer.tokenize(text)
+    return [t for t in toks if any(c.isalnum() for c in t)]
 
 
 def _quote_terms(text: str) -> list[str]:
@@ -80,7 +84,7 @@ def to_fts_query(user_query: str) -> str:
         before = user_query[pos : m.start()]
         parts.extend(_emit_tokens(before))
         # フレーズはトークン化して NEAR 的に連結（順序保持の "a b" 形式）
-        phrase_tokens = _word_tokens(m.group(1))
+        phrase_tokens = _word_tokens(m.group(1), ordered=True)
         if phrase_tokens:
             parts.append('"' + " ".join(phrase_tokens) + '"')
         pos = m.end()

@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 import os
 import sqlite3
 from dataclasses import dataclass
@@ -15,6 +16,11 @@ from dataclasses import dataclass
 from . import chunker, tokenizer
 from .contextual import add_context
 from .vector_store import VectorStore
+
+logger = logging.getLogger(__name__)
+
+# 1: content が語順保持（重複排除なし）。0 の DB は初回起動時に作り直す (#169)
+_SCHEMA_VERSION = 1
 
 
 @dataclass
@@ -75,6 +81,35 @@ class Index:
         # 埋め込みベクトル）にのみ位置づけ説明を前置する。スニペット表示用の
         # "original" は常に元のチャンクテキストのまま保持する。
         self.use_contextual_prefix = use_contextual_prefix
+        self._migrate_content_order()
+
+    def _migrate_content_order(self) -> None:
+        """user_version 0 → 1: content を語順保持（重複排除なし）で作り直す (#169)。
+
+        original から作り直すため、contextual prefix で索引した DB では prefix が
+        落ちる。prefix 有効時は作り直さず版も上げず、再索引を促す警告だけ出す。
+        ベクトルには触らない。
+        """
+        if self.conn.execute("PRAGMA user_version").fetchone()[0] >= _SCHEMA_VERSION:
+            return
+        rows = self.conn.execute("SELECT rowid, original FROM chunks_fts").fetchall()
+        if rows and self.use_contextual_prefix:
+            logger.warning(
+                "chunks_fts の content は旧形式です。contextual prefix 有効のため自動で"
+                "作り直しません。フレーズ検索を直すには再索引してください (#169)"
+            )
+            return
+        try:
+            for rowid, original in rows:
+                self.conn.execute(
+                    "UPDATE chunks_fts SET content = ? WHERE rowid = ?",
+                    (tokenizer.tokenized_text(original, ordered=True), rowid),
+                )
+            self.conn.commit()
+        except BaseException:
+            self.conn.rollback()
+            raise
+        self.conn.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
 
     def close(self) -> None:
         self.conn.close()
@@ -136,7 +171,7 @@ class Index:
             self.conn.execute(
                 "INSERT INTO chunks_fts (content, original, doc_id, chunk_index)"
                 " VALUES (?, ?, ?, ?)",
-                (tokenizer.tokenized_text(search_ch.text), ch.text, doc_id, ch.index),
+                (tokenizer.tokenized_text(search_ch.text, ordered=True), ch.text, doc_id, ch.index),
             )
         if self.vectors is not None and chunks:
             vecs = self.embedder.encode([c.text for c in search_chunks])
