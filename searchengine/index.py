@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 import os
 import sqlite3
 from dataclasses import dataclass
@@ -15,6 +16,11 @@ from dataclasses import dataclass
 from . import chunker, tokenizer
 from .contextual import add_context
 from .vector_store import VectorStore
+
+logger = logging.getLogger(__name__)
+
+# 1: content が語順保持（重複排除なし）。0 の DB は初回起動時に作り直す (#169)
+_SCHEMA_VERSION = 1
 
 
 @dataclass
@@ -75,6 +81,48 @@ class Index:
         # 埋め込みベクトル）にのみ位置づけ説明を前置する。スニペット表示用の
         # "original" は常に元のチャンクテキストのまま保持する。
         self.use_contextual_prefix = use_contextual_prefix
+        self._migrate_content_order()
+
+    def _migrate_content_order(self) -> None:
+        """user_version 0 -> 1: content を語順保持（重複排除なし）で作り直す (#169)。
+
+        呼び出し元の設定には依存せず、DB の中身で判定する。全チャンクで保存済み
+        content が従来形式 tokenized_text(original) と一致したときだけ作り直す。
+        1 件でも違えば contextual prefix 等の加工済みとみなし、作り直さず版も上げず
+        警告だけ出す。ベクトルには触らない。
+        """
+        if self._user_version() >= _SCHEMA_VERSION:
+            return
+        try:
+            self.conn.execute("BEGIN IMMEDIATE")
+        except sqlite3.OperationalError:
+            logger.warning("索引の移行ロックを取得できませんでした。次回起動時に再試行します (#169)")
+            return
+        try:
+            if self._user_version() >= _SCHEMA_VERSION:  # 他プロセスが移行済み
+                self.conn.rollback()
+                return
+            rows = self.conn.execute("SELECT rowid, content, original FROM chunks_fts").fetchall()
+            if any(c != tokenizer.tokenized_text(o) for _, c, o in rows):
+                self.conn.rollback()
+                logger.warning(
+                    "chunks_fts の content が従来形式と一致しません(contextual prefix 等)。"
+                    "自動で作り直さず版も上げません。フレーズ検索を直すには再索引してください (#169)"
+                )
+                return
+            for rowid, _, original in rows:
+                self.conn.execute(
+                    "UPDATE chunks_fts SET content = ? WHERE rowid = ?",
+                    (tokenizer.tokenized_text(original, ordered=True), rowid),
+                )
+            self.conn.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
+            self.conn.commit()
+        except BaseException:
+            self.conn.rollback()
+            raise
+
+    def _user_version(self) -> int:
+        return self.conn.execute("PRAGMA user_version").fetchone()[0]
 
     def close(self) -> None:
         self.conn.close()
@@ -136,7 +184,7 @@ class Index:
             self.conn.execute(
                 "INSERT INTO chunks_fts (content, original, doc_id, chunk_index)"
                 " VALUES (?, ?, ?, ?)",
-                (tokenizer.tokenized_text(search_ch.text), ch.text, doc_id, ch.index),
+                (tokenizer.tokenized_text(search_ch.text, ordered=True), ch.text, doc_id, ch.index),
             )
         if self.vectors is not None and chunks:
             vecs = self.embedder.encode([c.text for c in search_chunks])
