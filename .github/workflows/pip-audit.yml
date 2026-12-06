@@ -79,7 +79,7 @@ jobs:
         run: pip-audit -r requirements-optional.lock.txt --strict --no-deps --disable-pip
 
       - name: Warn requirements.lock.txt (not enforced)
-        if: steps.scan_main.outcome == 'failure' && steps.gate.outputs.enforce_main != 'true'
+        if: ${{ !cancelled() && steps.scan_main.outcome == 'failure' && steps.gate.outputs.enforce_main != 'true' }}
         run: |
           echo "::warning title=pip-audit::requirements.lock.txt の pip-audit が失敗しましたが、この PR は変更していないため警告にします。main / 週次 schedule で検知します"
           {
@@ -88,7 +88,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Warn requirements-optional.lock.txt (not enforced)
-        if: steps.scan_opt.outcome == 'failure' && steps.gate.outputs.enforce_opt != 'true'
+        if: ${{ !cancelled() && steps.scan_opt.outcome == 'failure' && steps.gate.outputs.enforce_opt != 'true' }}
         run: |
           echo "::warning title=pip-audit::requirements-optional.lock.txt の pip-audit が失敗しましたが、この PR は変更していないため警告にします。main / 週次 schedule で検知します"
           {
