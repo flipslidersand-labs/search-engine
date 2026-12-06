@@ -161,61 +161,60 @@ def test_remote_embedder_encode_batch():
     assert payload["texts"] == ["text1", "text2", "text3"]
 
 
-def test_remote_embedder_batch_falls_back_to_serial_on_404():
-    """サービスがバッチ非対応 (404) の場合は直列 /embed へフォールバックする。"""
+def _remote_for_batch_failure():
+    with patch("httpx.post", return_value=_make_resp(_unit_vec(4))):
+        return RemoteEmbedder(_TEST_URL, collection="search-engine")
+
+
+@pytest.mark.parametrize("status", [404, 405])
+def test_remote_embedder_batch_unsupported_raises_and_fallback_goes_local(status):
+    """/embed/batch が 404/405 なら直列に落とさず例外を投げ、FallbackEmbedder がローカルへ落とす。"""
     import httpx
 
-    with patch("httpx.post", return_value=_make_resp(_unit_vec(4))):
-        e = RemoteEmbedder(_TEST_URL, collection="search-engine")
+    e = _remote_for_batch_failure()
 
     def side_effect(url, *args, **kwargs):
-        if url.endswith("/embed/batch"):
-            resp = MagicMock()
-            req = httpx.Request("POST", url)
-            http_resp = httpx.Response(404, request=req)
-            resp.raise_for_status.side_effect = httpx.HTTPStatusError(
-                "not found", request=req, response=http_resp
-            )
-            return resp
-        return _make_resp(_unit_vec(4))
+        resp = MagicMock()
+        req = httpx.Request("POST", url)
+        http_resp = httpx.Response(status, request=req)
+        resp.raise_for_status.side_effect = httpx.HTTPStatusError(
+            "unsupported", request=req, response=http_resp
+        )
+        return resp
 
     with patch("httpx.post", side_effect=side_effect) as mock_post:
-        result = e.encode(["a", "b"])
+        with pytest.raises(httpx.HTTPStatusError):
+            e.encode(["a", "b"])
+        # 単一 /embed への直列送信は行わない
+        assert all(c.args[0].endswith("/embed/batch") for c in mock_post.call_args_list)
 
-    assert result.shape == (2, 4)
-    assert e._batch_supported is False
-    # batch(1) + 直列2件 = 3回
-    assert mock_post.call_count == 3
-    # 一度非対応と判明したら次回はバッチを試さない
-    with patch("httpx.post", return_value=_make_resp(_unit_vec(4))) as mock_post2:
-        e.encode(["c", "d"])
-    assert all(
-        c.args[0].endswith("/embed") and not c.args[0].endswith("/embed/batch")
-        for c in mock_post2.call_args_list
-    )
-    assert mock_post2.call_count == 2
+        local = Embedder()
+        fb = FallbackEmbedder(e, local)
+        result = fb.encode(["a", "b"])
+    assert result.shape == (2, local.dim)
+    assert fb.backend.startswith("fallback(local)")
 
 
-def test_remote_embedder_batch_missing_vectors_falls_back():
-    """/embed/batch が "vectors" を返さない旧サービスも直列へフォールバック。"""
-    with patch("httpx.post", return_value=_make_resp(_unit_vec(4))):
-        e = RemoteEmbedder(_TEST_URL)
+def test_remote_embedder_batch_missing_vectors_raises_and_fallback_goes_local():
+    """vectors 欠落レスポンスは例外にし、FallbackEmbedder がローカルへ落とす。"""
+    e = _remote_for_batch_failure()
 
-    # _make_resp は "vector" のみ想定だが "vectors" も含むため、
-    # 明示的に "vectors" を欠いたレスポンスを作る
     def side_effect(url, *args, **kwargs):
         m = MagicMock()
         m.raise_for_status = MagicMock()
-        if url.endswith("/embed/batch"):
-            m.json.return_value = {"dim": 4}  # vectors なし
-        else:
-            m.json.return_value = {"vector": _unit_vec(4), "dim": 4}
+        m.json.return_value = {"dim": 4}  # vectors なし
         return m
 
-    with patch("httpx.post", side_effect=side_effect):
-        result = e.encode(["x", "y"])
-    assert result.shape == (2, 4)
-    assert e._batch_supported is False
+    with patch("httpx.post", side_effect=side_effect) as mock_post:
+        with pytest.raises(ValueError, match="vectors"):
+            e.encode(["x", "y"])
+        assert all(c.args[0].endswith("/embed/batch") for c in mock_post.call_args_list)
+
+        local = Embedder()
+        fb = FallbackEmbedder(e, local)
+        result = fb.encode(["x", "y"])
+    assert result.shape == (2, local.dim)
+    assert fb.backend.startswith("fallback(local)")
 
 
 def test_remote_embedder_encode_empty_returns_empty():
