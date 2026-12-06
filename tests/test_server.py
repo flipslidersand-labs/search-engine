@@ -341,7 +341,7 @@ def test_search_nugget_uses_full_chunk_text(client, tmp_path, monkeypatch):
     def fts_only(idx, parsed, limit=10):
         return [hybrid.Fused(hit=h, rrf=h.score) for h in idx.search(parsed.fts, limit=limit)]
 
-    monkeypatch.setattr(server.hybrid, "search", fts_only)
+    monkeypatch.setattr(hybrid, "search", fts_only)
     monkeypatch.setattr(server, "_open_index", lambda want_vector=False: Index(server._DB_PATH))
     r = client.get("/search", params={"q": "zanzibar", "mode": "nugget", "nuggets_per_chunk": 1})
     assert r.status_code == 200

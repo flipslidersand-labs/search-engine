@@ -32,7 +32,7 @@ from fastapi.responses import HTMLResponse, JSONResponse  # pylint: disable=impo
 from fastapi.security.api_key import APIKeyHeader  # pylint: disable=import-error
 from pydantic import BaseModel, Field  # pylint: disable=import-error
 
-from . import hybrid, ingest, query, rag, tokenizer
+from . import ingest, rag, tokenizer
 from .config import load_settings, open_index
 from .errors import SearchEngineError, VectorIndexUnavailableError
 from .index import Index
@@ -45,6 +45,7 @@ from .metrics import (
     update_index_gauges,
 )
 from .schema_gen.api import router as schema_router
+from .search import run_search
 from .security import PathNotAllowedError, allowed_index_dirs, validate_index_path
 
 logger = logging.getLogger(__name__)
@@ -278,31 +279,17 @@ def search(
 
     want_vector = mode in ("vector", "hybrid", "nugget")
     with _open_index(want_vector=want_vector) as idx:
-        parsed = query.parse(q)
-
         with track_search(mode):
-            if mode == "keyword":
-                hits = [
-                    (h, h.score) for h in idx.search(parsed.fts, limit=n, filters=parsed.filters)
-                ]
-            elif mode == "vector":
-                hits = [
-                    (h, h.score)
-                    for h in idx.vector_search(parsed.raw, limit=n, filters=parsed.filters)
-                ]
-            elif mode == "nugget":
+            # nugget は hybrid の結果に抜粋を重ねる(今は HTTP だけの機能)
+            hits = run_search(idx, q, "hybrid" if mode == "nugget" else mode, n)
+            if mode == "nugget":
                 from .nugget import extract_nuggets
 
-                fused = hybrid.search(idx, parsed, limit=n)
-                hits = [(f.hit, f.rrf) for f in fused]
                 for h, _ in hits:
                     full = idx.get_chunk_text(h.doc_id, h.chunk_index)
                     if full is None:
                         full = h.snippet
                     h.snippet = extract_nuggets(q, full, top_k=nuggets_per_chunk)
-            else:
-                fused = hybrid.search(idx, parsed, limit=n)
-                hits = [(f.hit, f.rrf) for f in fused]
 
     results = [
         SearchHit(
