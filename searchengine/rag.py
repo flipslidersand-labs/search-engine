@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import time
 from dataclasses import dataclass
 from typing import Literal
@@ -10,11 +9,9 @@ from typing import Literal
 import httpx
 
 from . import hybrid, query
+from .config import load_settings
 from .index import Index
 from .llm import LLMError, describe_error, LLMResult, Message, OllamaClient
-
-_DEFAULT_OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://localhost:11434")
-_DEFAULT_MODEL = os.environ.get("OLLAMA_MODEL", "qwen2.5:7b")
 
 _SYSTEM_PROMPT = """\
 あなたは検索エンジンと連携した AI アシスタントです。
@@ -55,8 +52,8 @@ def ask(
     *,
     mode: Literal["keyword", "vector", "hybrid"] = "hybrid",
     top_k: int = 5,
-    ollama_url: str = _DEFAULT_OLLAMA_URL,
-    model: str = _DEFAULT_MODEL,
+    ollama_url: str | None = None,
+    model: str | None = None,
 ) -> AskResult:
     """RAG パイプラインのエントリポイント。
 
@@ -64,6 +61,9 @@ def ask(
     2. チャンクを結合してプロンプトを組み立て
     3. Ollama に送信して回答を生成
     """
+    settings = load_settings()
+    ollama_url = ollama_url if ollama_url is not None else settings.ollama_url
+    model = model if model is not None else settings.ollama_model
     top_k = max(1, min(20, top_k))
     t0 = time.monotonic()
 

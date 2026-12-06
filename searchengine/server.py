@@ -33,7 +33,7 @@ from fastapi.security.api_key import APIKeyHeader  # pylint: disable=import-erro
 from pydantic import BaseModel, Field  # pylint: disable=import-error
 
 from . import hybrid, ingest, query, rag, tokenizer
-from .config import open_index
+from .config import load_settings, open_index
 from .errors import SearchEngineError, VectorIndexUnavailableError
 from .index import Index
 from .llm import LLMError
@@ -348,7 +348,7 @@ def ask(req: AskRequest) -> AskResponse:
                 req.question,
                 mode=req.mode,
                 top_k=req.top_k,
-                ollama_url=req.ollama_url or os.environ.get("OLLAMA_URL", "http://localhost:11434"),
+                ollama_url=req.ollama_url or load_settings().ollama_url,
                 model=req.model,
             )
         finally:
