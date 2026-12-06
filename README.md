@@ -86,8 +86,8 @@ uvicorn searchengine.server:app --reload --port 8000 --env-file .env
 
 ## API Reference / API リファレンス
 
-All endpoints except `/health` and `/metrics` require the `X-API-Key` header. If `API_KEY` is unset, they fail closed (401) unless `ALLOW_NO_AUTH=1` is set (local development only). `/health` and `/metrics` are unauthenticated by design: do not expose them publicly; restrict them at the network/reverse-proxy level.
-`/health` と `/metrics` 以外は `X-API-Key` ヘッダーで認証。`API_KEY` 未設定時は fail-closed（401）で、`ALLOW_NO_AUTH=1` を明示した場合のみ無認証で動作（ローカル開発専用）。`/health`・`/metrics` は意図的に無認証のため、公開せずネットワーク/リバースプロキシで制限すること。
+All endpoints except `/health`, `/metrics` and `/` (the static Web UI HTML, which contains no data or key) require the `X-API-Key` header. If `API_KEY` is unset, they fail closed (401) unless `ALLOW_NO_AUTH=1` is set (local development only). `/health` and `/metrics` are unauthenticated by design: do not expose them publicly; restrict them at the network/reverse-proxy level.
+`/health`・`/metrics`・`/`(Web UI の静的 HTML。データとキーは含まない)以外は `X-API-Key` ヘッダーで認証。`API_KEY` 未設定時は fail-closed（401）で、`ALLOW_NO_AUTH=1` を明示した場合のみ無認証で動作（ローカル開発専用）。`/health`・`/metrics` は意図的に無認証のため、公開せずネットワーク/リバースプロキシで制限すること。
 
 ### `POST /index` — Index documents / ドキュメントをインデックス
 
