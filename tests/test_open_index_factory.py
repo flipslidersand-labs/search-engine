@@ -7,6 +7,7 @@ import argparse
 import pytest
 
 from searchengine import cli, config, mcp_server, server
+from searchengine import search as search_mod
 
 
 @pytest.mark.parametrize(
@@ -69,7 +70,7 @@ def test_rag_ask_resolves_ollama_defaults_at_call_time(monkeypatch, tmp_path):
     monkeypatch.setenv("OLLAMA_URL", "http://late:9")
     monkeypatch.setenv("OLLAMA_MODEL", "late:model")
     monkeypatch.setattr(rag, "OllamaClient", _Client)
-    monkeypatch.setattr(rag.hybrid, "search", lambda *a, **k: [_Fused()])
+    monkeypatch.setattr(search_mod.hybrid, "search", lambda *a, **k: [_Fused()])
     with Index(str(tmp_path / "r.db")) as idx, pytest.raises(RuntimeError):
         rag.ask(idx, "q", mode="hybrid")
     assert seen == {"url": "http://late:9", "model": "late:model"}

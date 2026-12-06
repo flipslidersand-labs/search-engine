@@ -76,12 +76,12 @@ def test_mcp_unexpected_error_is_generic(tmp_path, monkeypatch):
 
     from mcp import types
 
-    from searchengine import mcp_server
+    from searchengine import mcp_server, query
 
     def boom(_q):
         raise RuntimeError("connect http://internal:11434 failed")
 
-    monkeypatch.setattr(mcp_server, "parse_query", boom)
+    monkeypatch.setattr(query, "parse", boom)
     monkeypatch.setattr(mcp_server, "_DB_PATH", str(tmp_path / "m.db"))
     handler = mcp_server.create_server().get_request_handler("tools/call")
     params = types.CallToolRequestParams(name="search", arguments={"query": "x", "mode": "keyword"})

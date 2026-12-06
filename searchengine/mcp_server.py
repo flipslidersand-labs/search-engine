@@ -26,11 +26,11 @@ from typing import Literal
 from mcp import types
 from mcp.server import Server
 
-from . import hybrid, ingest
+from . import ingest
 from .config import load_settings, open_index
 from .index import Index
-from .query import parse as parse_query
 from .rag import ask as rag_ask
+from .search import run_search
 from .security import PathNotAllowedError, allowed_index_dirs, validate_index_path
 
 logger = logging.getLogger(__name__)
@@ -136,21 +136,7 @@ def _run_tool(name: str, args: dict) -> dict | None:
         want_vector = mode in ("vector", "hybrid")
         with _open_index(want_vector=want_vector) as idx:
             top_k: int = _clamp_top_k(args.get("top_k", 5))
-            parsed = parse_query(args["query"])
-
-            if mode == "keyword":
-                raw_hits = [
-                    (h, h.score)
-                    for h in idx.search(parsed.fts, limit=top_k, filters=parsed.filters)
-                ]
-            elif mode == "vector":
-                raw_hits = [
-                    (h, h.score)
-                    for h in idx.vector_search(parsed.raw, limit=top_k, filters=parsed.filters)
-                ]
-            else:
-                fused = hybrid.search(idx, parsed, limit=top_k)
-                raw_hits = [(f.hit, f.rrf) for f in fused]
+            raw_hits = run_search(idx, args["query"], mode, top_k)
 
             result = {
                 "mode": mode,

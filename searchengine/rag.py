@@ -8,7 +8,7 @@ from typing import Literal
 
 import httpx
 
-from . import hybrid, query
+from .search import run_search
 from .config import load_settings
 from .index import Index
 from .llm import LLMError, describe_error, LLMResult, Message, OllamaClient
@@ -67,32 +67,11 @@ def ask(
     top_k = max(1, min(20, top_k))
     t0 = time.monotonic()
 
-    parsed = query.parse(question)
-
     try:
-        if mode == "keyword":
-            hits = index.search(parsed.fts, limit=top_k, filters=parsed.filters)
-            sources = [
-                Source(path=h.path, chunk_index=h.chunk_index, snippet=h.snippet, score=h.score)
-                for h in hits
-            ]
-        elif mode == "vector":
-            hits = index.vector_search(parsed.raw, limit=top_k, filters=parsed.filters)
-            sources = [
-                Source(path=h.path, chunk_index=h.chunk_index, snippet=h.snippet, score=h.score)
-                for h in hits
-            ]
-        else:
-            fused = hybrid.search(index, parsed, limit=top_k)
-            sources = [
-                Source(
-                    path=f.hit.path,
-                    chunk_index=f.hit.chunk_index,
-                    snippet=f.hit.snippet,
-                    score=f.rrf,
-                )
-                for f in fused
-            ]
+        sources = [
+            Source(path=h.path, chunk_index=h.chunk_index, snippet=h.snippet, score=score)
+            for h, score in run_search(index, question, mode, top_k)
+        ]
     except httpx.HTTPError as e:
         # RemoteEmbedder 経由のベクトル検索失敗も LLMError に統一する
         raise LLMError(describe_error(e)) from e

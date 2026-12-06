@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient  # pylint: disable=import-error
 from mcp import types
 
 from searchengine import mcp_server, server
+from searchengine import search as search_mod
 from searchengine.index import Index
 
 
@@ -80,7 +81,7 @@ def test_mcp_search_closes_when_parse_fails(mcp_env, closed_counter, monkeypatch
     def boom(_q):
         raise ValueError("bad query")
 
-    monkeypatch.setattr(mcp_server, "parse_query", boom)
+    monkeypatch.setattr(search_mod.query, "parse", boom)
     res = _call_mcp("search", {"query": "x", "mode": "keyword"})
     assert res.is_error
     assert "bad query" in json.loads(res.content[0].text)["error"]
@@ -119,7 +120,7 @@ def test_server_search_closes_when_parse_fails(api_client, closed_counter, monke
     def boom(_q):
         raise ValueError("bad query")
 
-    monkeypatch.setattr(server.query, "parse", boom)
+    monkeypatch.setattr(search_mod.query, "parse", boom)
     with pytest.raises(ValueError):
         api_client.get("/search", params={"q": "x", "mode": "keyword"})
     assert closed_counter["opened"] == closed_counter["closed"] == 1
