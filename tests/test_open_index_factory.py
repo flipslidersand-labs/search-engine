@@ -39,3 +39,46 @@ def test_all_entrypoints_share_prefix_setting(monkeypatch, tmp_path):
         assert c.use_contextual_prefix is True
     finally:
         c.close()
+
+
+def test_load_settings_reads_env_at_call_time(monkeypatch):
+    monkeypatch.delenv("SEARCH_DB", raising=False)
+    monkeypatch.delenv("OLLAMA_URL", raising=False)
+    monkeypatch.delenv("OLLAMA_MODEL", raising=False)
+    assert config.load_settings() == config.Settings()
+    monkeypatch.setenv("SEARCH_DB", "x.db")
+    monkeypatch.setenv("OLLAMA_URL", "http://o:1")
+    monkeypatch.setenv("OLLAMA_MODEL", "m:1")
+    s = config.load_settings()
+    assert (s.db_path, s.ollama_url, s.ollama_model) == ("x.db", "http://o:1", "m:1")
+
+
+def test_rag_ask_resolves_ollama_defaults_at_call_time(monkeypatch, tmp_path):
+    from searchengine import rag
+    from searchengine.index import Index
+
+    seen = {}
+
+    class _Client:
+        def __init__(self, base_url, model):
+            seen["url"], seen["model"] = base_url, model
+
+        def chat(self, messages):
+            raise RuntimeError("stop")
+
+    monkeypatch.setenv("OLLAMA_URL", "http://late:9")
+    monkeypatch.setenv("OLLAMA_MODEL", "late:model")
+    monkeypatch.setattr(rag, "OllamaClient", _Client)
+    monkeypatch.setattr(rag.hybrid, "search", lambda *a, **k: [_Fused()])
+    with Index(str(tmp_path / "r.db")) as idx, pytest.raises(RuntimeError):
+        rag.ask(idx, "q", mode="hybrid")
+    assert seen == {"url": "http://late:9", "model": "late:model"}
+
+
+class _Hit:
+    path, chunk_index, snippet = "p", 0, "s"
+
+
+class _Fused:
+    hit = _Hit()
+    rrf = 1.0
