@@ -111,21 +111,13 @@ _DEFAULT_COLLECTION = "search-engine"
 _DEFAULT_TIMEOUT = 30.0
 
 
-class _BatchUnsupported(Exception):
-    """embedding-svc がバッチエンドポイント (/embed/batch) 非対応を示す内部シグナル。"""
-
-
 class RemoteEmbedder:
     """MINIPC embedding-svc (port 9092) を呼び出す HTTP Embedder。
 
-    バッチ優先 (#66):
-
-    - `POST /embed/batch {"collection", "texts": [...], "mode"}`
-      → `{"vectors": [[...], ...], "dim": int, "model": str}`
-      を最初に試み、1リクエストで全チャンクをベクトル化する。
-    - サービスが未対応 (404/405 または "vectors" 欠落) の場合は
-      `POST /embed {"collection", "text", "mode"}` の直列送信にフォールバックし、
-      以降はバッチを再試行しない（`_batch_supported = False` をキャッシュ）。
+    `POST /embed/batch {"collection", "texts": [...], "mode"}`
+    → `{"vectors": [[...], ...], "dim": int, "model": str}`
+    で1リクエストにつき全チャンクをベクトル化する (#66)。バッチ非対応 (404/405 等) や
+    "vectors" 欠落は例外として送出し、FallbackEmbedder がローカルへ落とす (#139)。
     """
 
     def __init__(
@@ -146,8 +138,6 @@ class RemoteEmbedder:
             self._headers["X-API-Key"] = api_key
 
         self._backend = f"remote:{base_url}:{collection}"
-        # None=未判定 / True=バッチ対応 / False=非対応（直列送信）
-        self._batch_supported: bool | None = None
         self.dim: int = self._discover_dim(httpx)
 
     def _discover_dim(self, httpx_mod) -> int:
@@ -178,16 +168,8 @@ class RemoteEmbedder:
         if not texts:
             return np.zeros((0, self.dim), dtype=np.float32)
 
-        # バッチ対応が判明していない / 対応済みならバッチを試みる (#66)
-        if self._batch_supported is not False:
-            try:
-                vecs = self._encode_batch(texts, mode, retries=retries)
-                self._batch_supported = True
-                return np.asarray(vecs, dtype=np.float32)
-            except _BatchUnsupported:
-                self._batch_supported = False  # 以降は直列送信
-
-        return self._encode_serial(texts, mode, retries=retries)
+        vecs = self._encode_batch(texts, mode, retries=retries)
+        return np.asarray(vecs, dtype=np.float32)
 
     def _request_with_retry(self, url: str, payload: dict, retries: int):
         """指定 URL へ POST し、transient 失敗はリトライする。最終例外は呼び出し側へ送出。"""
@@ -216,39 +198,18 @@ class RemoteEmbedder:
         raise last_exc
 
     def _encode_batch(self, texts: list[str], mode: str, *, retries: int) -> list[list[float]]:
-        """/embed/batch を1リクエストで叩く。非対応なら `_BatchUnsupported` を送出。"""
-        import httpx  # pylint: disable=import-error
-
-        try:
-            resp = self._request_with_retry(
-                f"{self._base_url}/embed/batch",
-                {"collection": self._collection, "texts": texts, "mode": mode},
-                retries,
-            )
-        except httpx.HTTPStatusError as e:
-            if e.response is not None and e.response.status_code in (404, 405):
-                raise _BatchUnsupported() from e
-            raise
-
-        data = resp.json()
-        vectors = data.get("vectors")
+        """/embed/batch を1リクエストで叩く。失敗・不正レスポンスは例外を送出する。"""
+        resp = self._request_with_retry(
+            f"{self._base_url}/embed/batch",
+            {"collection": self._collection, "texts": texts, "mode": mode},
+            retries,
+        )
+        vectors = resp.json().get("vectors")
         if vectors is None:
-            raise _BatchUnsupported()  # 旧サービス（単一 /embed のみ）
+            raise ValueError("/embed/batch response has no 'vectors'")
         if len(vectors) != len(texts):
             raise ValueError(f"/embed/batch returned {len(vectors)} vectors for {len(texts)} texts")
         return vectors
-
-    def _encode_serial(self, texts: list[str], mode: str, *, retries: int) -> np.ndarray:
-        """1テキスト1リクエストの直列送信（バッチ非対応サービス向けフォールバック）。"""
-        vecs = []
-        for text in texts:
-            resp = self._request_with_retry(
-                f"{self._base_url}/embed",
-                {"collection": self._collection, "text": text, "mode": mode},
-                retries,
-            )
-            vecs.append(resp.json()["vector"])
-        return np.asarray(vecs, dtype=np.float32)
 
 
 # ── FallbackEmbedder ──────────────────────────────────────────────────────────

@@ -70,9 +70,23 @@ def tokenize(text: str) -> list[str]:
     return list(dict.fromkeys(raw))  # 順序保持 dedup
 
 
-def tokenized_text(text: str) -> str:
-    """FTS5 投入用に空白区切り文字列へ（設計書 §2.4）。"""
-    return " ".join(tokenize(text))
+def tokenize_ordered(text: str) -> list[str]:
+    """原文順を保つトークン列（重複排除なし）。フレーズ検索の索引/クエリ用 (#169)。
+
+    fallback 経路のみ重複排除をやめる。fugashi 経路は「全語→全 bigram」の並びで
+    原文順にならないため、従来どおり tokenize() と同じ出力を返す。
+    """
+    if _HAS_FUGASHI:
+        return tokenize(text)
+    text = normalize(text)
+    if not text:
+        return []
+    return [t for t in _fallback_tokens(text) if t not in _STOPWORDS]
+
+
+def tokenized_text(text: str, ordered: bool = False) -> str:
+    """FTS5 投入用に空白区切り文字列へ（設計書 §2.4）。ordered=True で重複排除なし。"""
+    return " ".join(tokenize_ordered(text) if ordered else tokenize(text))
 
 
 def backend() -> str:

@@ -169,6 +169,7 @@
 <header>
   <h1>SearchEngine</h1>
   <span class="badge">BM25 + ベクトル</span>
+  <input id="api-key" type="password" autocomplete="off" placeholder="API キー（認証有効時のみ）" style="margin-left:auto;padding:.3rem .5rem;border-radius:6px;border:1px solid #ccc;min-width:14rem">
 </header>
 
 <div class="container">
@@ -223,6 +224,21 @@
 <script>
 const API = '';  // same origin
 
+// ── API キー（sessionStorage のみ保持。URL・ページには埋め込まない）──────────
+const keyEl = document.getElementById('api-key');
+keyEl.value = sessionStorage.getItem('apiKey') || '';
+keyEl.addEventListener('input', () => {
+  if (keyEl.value) sessionStorage.setItem('apiKey', keyEl.value);
+  else sessionStorage.removeItem('apiKey');
+});
+
+function apiFetch(url, opts = {}) {
+  const headers = Object.assign({}, opts.headers);
+  const key = sessionStorage.getItem('apiKey');
+  if (key) headers['X-API-Key'] = key;
+  return fetch(url, Object.assign({}, opts, { headers }));
+}
+
 // ── タブ切替 ──────────────────────────────────────────────────────────────────
 document.querySelectorAll('.tab-btn').forEach(btn => {
   btn.addEventListener('click', () => {
@@ -259,7 +275,7 @@ async function doSearch() {
 
   try {
     const url = `${API}/search?q=${encodeURIComponent(q)}&mode=${mode}&n=${n}`;
-    const res = await fetch(url);
+    const res = await apiFetch(url);
     const data = await res.json();
     if (!res.ok) throw new Error(data.detail || res.statusText);
     renderResults(data);
@@ -305,7 +321,7 @@ async function doIndex() {
   res_el.textContent = '';
 
   try {
-    const res = await fetch(`${API}/index`, {
+    const res = await apiFetch(`${API}/index`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ path, vector }),
@@ -328,7 +344,7 @@ async function doStats() {
   const el = document.getElementById('stats-content');
   el.innerHTML = '<div class="empty"><span class="spinner" style="border-color:#bbb;border-top-color:var(--primary)"></span>取得中…</div>';
   try {
-    const res = await fetch(`${API}/stats`);
+    const res = await apiFetch(`${API}/stats`);
     const data = await res.json();
     if (!res.ok) throw new Error(data.detail || res.statusText);
     el.innerHTML = `
