@@ -1,9 +1,9 @@
 name: pip-audit
 
-# 新規の脆弱性は外部要因で、無関係な PR を止めない:
-#   - PR: 依存の入力ファイル(requirements.lock.txt / 本ファイル)が変わった時だけ失敗扱い。
-#         それ以外の PR は警告に落とす(job は緑)
-#   - main への push / 週次 schedule / 手動: 常に失敗扱い(ここで新規脆弱性を検知する)
+# 新規の脆弱性は外部要因で、無関係な PR を止めない(lock ごとに判定する):
+#   - PR: その lock(requirements.lock.txt / requirements-optional.lock.txt)か本ファイルが
+#         変わった時だけ、その lock の検査を失敗扱いにする。それ以外は警告に落とす(job は緑)
+#   - main への push / 週次 schedule / 手動: 常に両方失敗扱い(ここで新規脆弱性を検知する)
 on:
   pull_request:
     branches: [main]
@@ -30,43 +30,68 @@ jobs:
           persist-credentials: false
 
       # PR の merge commit と base(HEAD^1)の差分で入力ファイルの変更を見る。
-      # 差分が取れない時は enforce=true(fail-closed)
+      # 差分が取れない時は両方 true(fail-closed)
       - name: Decide enforcement
         id: gate
         env:
           EVENT: ${{ github.event_name }}
         run: |
-          enforce=true
+          enforce_main=true
+          enforce_opt=true
           if [ "$EVENT" = "pull_request" ]; then
             if changed=$(git diff --name-only HEAD^1 HEAD); then
               if printf '%s\n' "$changed" | grep -qE '^requirements\.lock\.txt$|^\.github/workflows/pip-audit\.yml$'; then
-                enforce=true
+                enforce_main=true
               else
-                enforce=false
+                enforce_main=false
+              fi
+              if printf '%s\n' "$changed" | grep -qE '^requirements-optional\.lock\.txt$|^\.github/workflows/pip-audit\.yml$'; then
+                enforce_opt=true
+              else
+                enforce_opt=false
               fi
             else
               echo "::warning title=pip-audit::git diff に失敗したため enforce にします"
             fi
           fi
-          echo "enforce=$enforce" >> "$GITHUB_OUTPUT"
-          echo "event=$EVENT enforce=$enforce"
+          echo "enforce_main=$enforce_main" >> "$GITHUB_OUTPUT"
+          echo "enforce_opt=$enforce_opt" >> "$GITHUB_OUTPUT"
+          echo "event=$EVENT enforce_main=$enforce_main enforce_opt=$enforce_opt"
 
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.12"
 
-      - name: Audit requirements.lock.txt
-        id: scan
-        continue-on-error: ${{ steps.gate.outputs.enforce != 'true' }}
-        run: |
-          pip install pip-audit==2.10.1
-          pip-audit -r requirements.lock.txt --strict --no-deps --disable-pip
+      - name: Install pip-audit
+        run: pip install pip-audit==2.10.1
 
-      - name: Warn (not enforced)
-        if: steps.scan.outcome == 'failure' && steps.gate.outputs.enforce != 'true'
+      # 片方が fail してももう片方を検査する(ジョブ全体は enforce 対象のどちらかが fail なら fail)
+      - name: Audit requirements.lock.txt
+        id: scan_main
+        if: ${{ !cancelled() }}
+        continue-on-error: ${{ steps.gate.outputs.enforce_main != 'true' }}
+        run: pip-audit -r requirements.lock.txt --strict --no-deps --disable-pip
+
+      - name: Audit requirements-optional.lock.txt
+        id: scan_opt
+        if: ${{ !cancelled() }}
+        continue-on-error: ${{ steps.gate.outputs.enforce_opt != 'true' }}
+        run: pip-audit -r requirements-optional.lock.txt --strict --no-deps --disable-pip
+
+      - name: Warn requirements.lock.txt (not enforced)
+        if: ${{ !cancelled() && steps.scan_main.outcome == 'failure' && steps.gate.outputs.enforce_main != 'true' }}
         run: |
-          echo "::warning title=pip-audit::pip-audit が失敗しましたが、この PR は requirements.lock.txt を変更していないため警告にします。main / 週次 schedule で検知します"
+          echo "::warning title=pip-audit::requirements.lock.txt の pip-audit が失敗しましたが、この PR は変更していないため警告にします。main / 週次 schedule で検知します"
           {
-            echo "### pip-audit: 脆弱性あり (入力ファイル未変更の PR・job は緑)"
+            echo "### pip-audit (requirements.lock.txt): 脆弱性あり (入力ファイル未変更の PR・job は緑)"
+            echo "この PR の変更で起きた問題ではありません。main と週次 schedule の run を確認してください。"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Warn requirements-optional.lock.txt (not enforced)
+        if: ${{ !cancelled() && steps.scan_opt.outcome == 'failure' && steps.gate.outputs.enforce_opt != 'true' }}
+        run: |
+          echo "::warning title=pip-audit::requirements-optional.lock.txt の pip-audit が失敗しましたが、この PR は変更していないため警告にします。main / 週次 schedule で検知します"
+          {
+            echo "### pip-audit (requirements-optional.lock.txt): 脆弱性あり (入力ファイル未変更の PR・job は緑)"
             echo "この PR の変更で起きた問題ではありません。main と週次 schedule の run を確認してください。"
           } >> "$GITHUB_STEP_SUMMARY"
