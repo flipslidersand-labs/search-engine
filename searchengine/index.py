@@ -15,6 +15,7 @@ from dataclasses import dataclass
 
 from . import chunker, tokenizer
 from .contextual import add_context
+from .errors import VectorIndexUnavailableError
 from .vector_store import VectorStore
 
 logger = logging.getLogger(__name__)
@@ -169,10 +170,6 @@ class Index:
     def _replace_document(
         self, doc_id: str, path: str, text: str, doc_type: str, mtime: float | None, h: str
     ) -> None:
-        # 旧チャンクを削除してから再投入（更新 = DELETE→INSERT）
-        self.conn.execute("DELETE FROM chunks_fts WHERE doc_id = ?", (doc_id,))
-        if self._vector_cleaner is not None:
-            self._vector_cleaner.delete_doc(doc_id)
         chunks = chunker.chunk_text(text)
         if self.embedder is not None:
             # ベクトル索引時のみ: prefix 込みで e5 の512 tokens上限に収める (#95)。
@@ -182,14 +179,21 @@ class Index:
         search_chunks = (
             add_context(text, chunks) if (self.use_contextual_prefix and chunks) else chunks
         )
+        # 時間のかかる処理 (add_context / encode) は書き込みロックを取る前に済ませる (#168)。
+        vecs = None
+        if self.vectors is not None and chunks:
+            vecs = self.embedder.encode([c.text for c in search_chunks])
+        # ここから commit までが書き込みロック区間。旧チャンクを削除して再投入（更新 = DELETE→INSERT）
+        self.conn.execute("DELETE FROM chunks_fts WHERE doc_id = ?", (doc_id,))
+        if self._vector_cleaner is not None:
+            self._vector_cleaner.delete_doc(doc_id)
         for ch, search_ch in zip(chunks, search_chunks):
             self.conn.execute(
                 "INSERT INTO chunks_fts (content, original, doc_id, chunk_index)"
                 " VALUES (?, ?, ?, ?)",
                 (tokenizer.tokenized_text(search_ch.text, ordered=True), ch.text, doc_id, ch.index),
             )
-        if self.vectors is not None and chunks:
-            vecs = self.embedder.encode([c.text for c in search_chunks])
+        if vecs is not None:
             for ch, vec in zip(chunks, vecs):
                 self.vectors.upsert(doc_id, ch.index, vec)
         self.conn.execute(
@@ -257,7 +261,7 @@ class Index:
     # --- ベクトル検索 (§2.6) ---
     def vector_search(self, text: str, limit: int = 10, filters: dict | None = None) -> list[Hit]:
         if self.vectors is None:
-            raise RuntimeError("Index was created without an embedder")
+            raise VectorIndexUnavailableError("Index was created without an embedder")
         qvec = self.embedder.encode([text], mode="search")[0]
         allowed = self.allowed_doc_ids(filters)
         vhits = self.vectors.search(qvec, limit=limit, allowed_docs=allowed)
