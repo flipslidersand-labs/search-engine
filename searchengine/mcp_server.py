@@ -27,7 +27,7 @@ from mcp import types
 from mcp.server import Server
 
 from . import hybrid, ingest
-from .config import open_index
+from .config import load_settings, open_index
 from .index import Index
 from .query import parse as parse_query
 from .rag import ask as rag_ask
@@ -36,8 +36,6 @@ from .security import PathNotAllowedError, allowed_index_dirs, validate_index_pa
 logger = logging.getLogger(__name__)
 
 _DB_PATH = os.environ.get("SEARCH_DB", "search.db")
-_OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://localhost:11434")
-_OLLAMA_MODEL = os.environ.get("OLLAMA_MODEL", "qwen2.5:7b")
 
 
 def _clamp_top_k(value: object) -> int:
@@ -172,14 +170,15 @@ def _run_tool(name: str, args: dict) -> dict | None:
 
     elif name == "ask":
         mode = args.get("mode", "hybrid")
+        settings = load_settings()
         with _open_index(want_vector=True) as idx:
             res = rag_ask(
                 idx,
                 args["question"],
                 mode=mode,
                 top_k=_clamp_top_k(args.get("top_k", 5)),
-                ollama_url=_OLLAMA_URL,
-                model=args.get("model", _OLLAMA_MODEL),
+                ollama_url=settings.ollama_url,
+                model=args.get("model", settings.ollama_model),
             )
             result = {
                 "answer": res.answer,
