@@ -281,6 +281,20 @@ def test_api_key_index_protected(client, tmp_path, monkeypatch):
     assert r.status_code == 401
 
 
+def test_web_ui_html_served_without_key_when_auth_enabled(client, monkeypatch):
+    """認証有効時もブラウザ遷移(ヘッダ不可)で静的 HTML は取得でき、データ API は 401 のまま。"""
+    monkeypatch.setenv("API_KEY", "secret123")
+    monkeypatch.delenv("ALLOW_NO_AUTH", raising=False)
+    r = client.get("/")
+    assert r.status_code == 200
+    assert "X-API-Key" in r.text
+    assert "secret123" not in r.text
+    assert client.get("/stats").status_code == 401
+    assert client.get("/search", params={"q": "test"}).status_code == 401
+    ok = client.get("/stats", headers={"X-API-Key": "secret123"})
+    assert ok.status_code == 200
+
+
 def test_api_key_stats_protected(client, monkeypatch):
     monkeypatch.setenv("API_KEY", "secret123")
     r = client.get("/stats")

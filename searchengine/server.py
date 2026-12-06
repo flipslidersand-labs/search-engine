@@ -371,7 +371,9 @@ def ask(req: AskRequest) -> AskResponse:
     )
 
 
-@app.get("/", response_class=HTMLResponse, dependencies=[Depends(require_api_key)])
+# 静的 HTML のみ返す（キー・データを含まない）。ブラウザ遷移はヘッダを送れないため認証対象外。
+# データ API（/search /index /stats /ask /schema）は引き続き require_api_key で保護する。
+@app.get("/", response_class=HTMLResponse)
 def web_ui() -> HTMLResponse:
     """シングルページ検索 UI を返す。"""
     html_path = Path(__file__).parent / "web" / "index.html"
