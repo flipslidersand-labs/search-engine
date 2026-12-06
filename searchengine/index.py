@@ -96,7 +96,9 @@ class Index:
         try:
             self.conn.execute("BEGIN IMMEDIATE")
         except sqlite3.OperationalError:
-            logger.warning("索引の移行ロックを取得できませんでした。次回起動時に再試行します (#169)")
+            logger.warning(
+                "索引の移行ロックを取得できませんでした。次回起動時に再試行します (#169)"
+            )
             return
         try:
             if self._user_version() >= _SCHEMA_VERSION:  # 他プロセスが移行済み
