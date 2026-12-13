@@ -92,7 +92,7 @@ def test_three_entrypoints_agree(db: str, mode: str):
     direct = _direct(db, mode)
     assert len(direct) >= 2
 
-    for rows, digits in [(_via_http(mode), 6), (_via_mcp(mode), 4), (_via_ask(db, mode), None)]:
+    for rows, digits in [(_via_http(mode), 6), (_via_mcp(mode), 6), (_via_ask(db, mode), None)]:
         assert [r[:3] for r in rows] == [d[:3] for d in direct]
         for r, d in zip(rows, direct, strict=True):
             expected = d[3] if digits is None else round(d[3], digits)
