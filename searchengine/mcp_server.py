@@ -21,7 +21,6 @@ import logging
 import asyncio
 import json
 import os
-from typing import Literal
 
 from mcp import types
 from mcp.server import Server
@@ -30,7 +29,14 @@ from . import ingest
 from .config import load_settings, open_index
 from .index import Index
 from .rag import ask as rag_ask
-from .search import run_search
+from .search_params import (
+    ASK_MODES,
+    MCP_MAX_TOP_K,
+    SCORE_DECIMALS,
+    SearchParams,
+    search_hits,
+    search_input_schema,
+)
 from .security import PathNotAllowedError, allowed_index_dirs, validate_index_path
 
 logger = logging.getLogger(__name__)
@@ -39,8 +45,8 @@ _DB_PATH = os.environ.get("SEARCH_DB", "search.db")
 
 
 def _clamp_top_k(value: object) -> int:
-    """top_k を 1..20 にクランプする（負数・0 での全件取得を防ぐ）。"""
-    return max(1, min(20, int(value)))  # type: ignore[call-overload]
+    """top_k を 1..MCP_MAX_TOP_K にクランプする（負数・0 での全件取得を防ぐ）。"""
+    return max(1, min(MCP_MAX_TOP_K, int(value)))  # type: ignore[call-overload]
 
 
 def _make_text(text: str) -> list[types.TextContent]:
@@ -58,20 +64,7 @@ TOOLS = [
             "ローカル文書を検索する。mode に応じてキーワード / ベクトル / ハイブリッドを切り替え。"
             "結果は rank / score / path / snippet のリスト。"
         ),
-        input_schema={
-            "type": "object",
-            "properties": {
-                "query": {"type": "string", "description": "検索クエリ"},
-                "mode": {
-                    "type": "string",
-                    "enum": ["keyword", "vector", "hybrid"],
-                    "default": "hybrid",
-                    "description": "検索モード",
-                },
-                "top_k": {"type": "integer", "default": 5, "description": "取得件数"},
-            },
-            "required": ["query"],
-        },
+        input_schema=search_input_schema(),
     ),
     types.Tool(
         name="ask",
@@ -85,7 +78,7 @@ TOOLS = [
                 "question": {"type": "string", "description": "質問文"},
                 "mode": {
                     "type": "string",
-                    "enum": ["keyword", "vector", "hybrid"],
+                    "enum": list(ASK_MODES),
                     "default": "hybrid",
                 },
                 "model": {
@@ -132,20 +125,23 @@ TOOLS = [
 def _run_tool(name: str, args: dict) -> dict | None:
     """同期のツール本体。ワーカースレッドで実行する（接続は同スレッド内で開閉）。未知ツールは None。"""
     if name == "search":
-        mode: Literal["keyword", "vector", "hybrid"] = args.get("mode", "hybrid")
-        want_vector = mode in ("vector", "hybrid")
-        with _open_index(want_vector=want_vector) as idx:
-            top_k: int = _clamp_top_k(args.get("top_k", 5))
-            raw_hits = run_search(idx, args["query"], mode, top_k)
+        params = SearchParams(
+            query=args["query"],
+            mode=args.get("mode", "hybrid"),
+            top_k=_clamp_top_k(args.get("top_k", 5)),
+            nuggets_per_chunk=args.get("nuggets_per_chunk", 3),
+        )
+        with _open_index(want_vector=params.want_vector) as idx:
+            raw_hits = search_hits(idx, params)
 
             result = {
-                "mode": mode,
-                "query": args["query"],
+                "mode": params.mode,
+                "query": params.query,
                 "total": len(raw_hits),
                 "results": [
                     {
                         "rank": i + 1,
-                        "score": round(score, 4),
+                        "score": round(score, SCORE_DECIMALS),
                         "path": h.path,
                         "chunk_index": h.chunk_index,
                         "snippet": h.snippet,
@@ -175,7 +171,7 @@ def _run_tool(name: str, args: dict) -> dict | None:
                         "path": s.path,
                         "chunk_index": s.chunk_index,
                         "snippet": s.snippet,
-                        "score": round(s.score, 4),
+                        "score": round(s.score, SCORE_DECIMALS),
                     }
                     for s in res.sources
                 ],

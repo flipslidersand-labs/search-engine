@@ -19,7 +19,6 @@ import logging
 import os
 import secrets
 from pathlib import Path
-from typing import Literal
 
 from fastapi import (  # pylint: disable=import-error
     Depends,
@@ -45,7 +44,16 @@ from .metrics import (
     update_index_gauges,
 )
 from .schema_gen.api import router as schema_router
-from .search import run_search
+from .search_params import (
+    HTTP_MAX_TOP_K,
+    MCP_MAX_TOP_K,
+    AskMode,
+    MAX_NUGGETS_PER_CHUNK,
+    SCORE_DECIMALS,
+    SearchMode,
+    SearchParams,
+    search_hits,
+)
 from .security import PathNotAllowedError, allowed_index_dirs, validate_index_path
 
 logger = logging.getLogger(__name__)
@@ -165,9 +173,9 @@ class AskSource(BaseModel):
 
 class AskRequest(BaseModel):
     question: str
-    mode: Literal["keyword", "vector", "hybrid"] = "hybrid"
+    mode: AskMode = "hybrid"
     model: str = "qwen2.5:7b"
-    top_k: int = Field(5, ge=1, le=20)
+    top_k: int = Field(5, ge=1, le=MCP_MAX_TOP_K)
     ollama_url: str | None = None
 
 
@@ -269,32 +277,25 @@ def index_files(req: IndexRequest) -> IndexResponse:
 @app.get("/search", response_model=SearchResponse, dependencies=[Depends(require_api_key)])
 def search(
     q: str = Query(..., description="検索クエリ"),
-    mode: Literal["keyword", "vector", "hybrid", "nugget"] = Query("keyword"),
-    n: int = Query(10, ge=1, le=100),
-    nuggets_per_chunk: int = Query(3, ge=1, le=10, description="nugget モードで抽出する文数"),
+    mode: SearchMode = Query("keyword"),
+    n: int = Query(10, ge=1, le=HTTP_MAX_TOP_K),
+    nuggets_per_chunk: int = Query(
+        3, ge=1, le=MAX_NUGGETS_PER_CHUNK, description="nugget モードで抽出する文数"
+    ),
 ) -> SearchResponse:
     """クエリを検索して上位 n 件を返す。"""
     if not q.strip():
         raise HTTPException(status_code=400, detail="クエリが空です")
 
-    want_vector = mode in ("vector", "hybrid", "nugget")
-    with _open_index(want_vector=want_vector) as idx:
+    params = SearchParams(query=q, mode=mode, top_k=n, nuggets_per_chunk=nuggets_per_chunk)
+    with _open_index(want_vector=params.want_vector) as idx:
         with track_search(mode):
-            # nugget は hybrid の結果に抜粋を重ねる(今は HTTP だけの機能)
-            hits = run_search(idx, q, "hybrid" if mode == "nugget" else mode, n)
-            if mode == "nugget":
-                from .nugget import extract_nuggets
-
-                for h, _ in hits:
-                    full = idx.get_chunk_text(h.doc_id, h.chunk_index)
-                    if full is None:
-                        full = h.snippet
-                    h.snippet = extract_nuggets(q, full, top_k=nuggets_per_chunk)
+            hits = search_hits(idx, params)
 
     results = [
         SearchHit(
             rank=i + 1,
-            score=round(score, 6),
+            score=round(score, SCORE_DECIMALS),
             path=h.path,
             chunk_index=h.chunk_index,
             snippet=h.snippet,
@@ -349,7 +350,7 @@ def ask(req: AskRequest) -> AskResponse:
                 path=s.path,
                 chunk_index=s.chunk_index,
                 snippet=s.snippet,
-                score=round(s.score, 6),
+                score=round(s.score, SCORE_DECIMALS),
             )
             for s in result.sources
         ],
