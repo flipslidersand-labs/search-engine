@@ -12,6 +12,16 @@ SQLite FTS5 によるキーワード検索と [multilingual-e5-base](https://hug
 
 ---
 
+## Status / 現状
+
+- Updated: 2026-12-26
+- Stage: Keyword, vector and hybrid search, Q&A API and MCP server are built. Updated 2026-12-21. No tagged release yet.
+- Next: Decide whether to wire up or drop Qdrant (#168); measure chunk guard accuracy (#110).
+
+- 更新日: 2026-12-26
+- 段階: キーワード検索、ベクトル検索、その組み合わせ、質問への回答の API と MCP サーバーができている。2026-12-21 にも更新した。版のタグはまだ無い。
+- 次にやること: Qdrant を検索につなぐか、設定ごと消すかを決める(#168)。長文を分ける処理の検索精度への影響を測る(#110)。
+
 ## Architecture / アーキテクチャ
 
 ```
