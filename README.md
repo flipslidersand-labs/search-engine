@@ -12,6 +12,17 @@ SQLite FTS5 によるキーワード検索と [multilingual-e5-base](https://hug
 
 ---
 
+## Status / 現状
+
+- Updated / 更新日: 2026-12-27
+- Stage / 段階: Keyword, vector and hybrid search and question answering work from the CLI, HTTP and MCP. Current work removes the differences between these entry points and fixes bugs. / キーワード・ベクトル・ハイブリッド検索と質問応答が、CLI・HTTP・MCP から使える。今は入口ごとの差をなくす整理と不具合の修正が中心。
+- Next / 次にやること: Pass the original chunk text to question answering, rebuild vectors when the embedding model changes, and decide whether to connect or remove Qdrant (#168). / 質問応答にチャンクの原文を渡す。埋め込みの種類が変わったときにベクトルを作り直す。Qdrant をつなぐか外すかを決める(#168)。
+
+## Analysis / 分析
+
+- [Analysis](docs/analysis.md) (Japanese): guidelines for changes, assessment, and improvements / 改修の指針・観点別の評価・改善点
+- [Metrics](docs/metrics.csv): weekly commits, pull requests, and issues / 週ごとのコミット・PR・Issue など
+
 ## Architecture / アーキテクチャ
 
 ```
